@@ -1,0 +1,49 @@
+name: Publish Instagram reel
+
+# 12:00 and 20:30 IST = 06:30 and 15:00 UTC.
+# GitHub's cron is best-effort: runs are delayed under load and occasionally
+# skipped, so publish_reel.py accepts a slot up to 11 hours late rather than
+# demanding the minute. The extra runs below are cheap insurance - if the
+# 06:30 run is dropped, 07:30 picks the same reel up.
+on:
+  schedule:
+    - cron: "30 6 * * *"
+    - cron: "30 7 * * *"
+    - cron: "0 15 * * *"
+    - cron: "0 16 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write          # to commit posted.json back
+
+concurrency:
+  group: publish-reel      # never two publishes at once
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Publish the reel that is due
+        env:
+          META_PAGE_TOKEN: ${{ secrets.META_PAGE_TOKEN }}
+          IG_USER_ID: ${{ secrets.IG_USER_ID }}
+        run: python publish_reel.py
+
+      - name: Record it
+        run: |
+          if [ -n "$(git status --porcelain posted.json)" ]; then
+            git config user.name  "curiotik-scheduler"
+            git config user.email "actions@github.com"
+            git add posted.json
+            git commit -m "posted: $(date -u +%Y-%m-%dT%H:%MZ)"
+            git push
+          else
+            echo "nothing posted this run"
+          fi

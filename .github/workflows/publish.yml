@@ -1,6 +1,13 @@
 name: Publish Instagram reel
 
-# 12:00 and 20:30 IST = 06:30 and 15:00 UTC.
+# 6:30 AM and 8:30 PM IST = 01:00 and 15:00 UTC.
+#
+# The morning slot moved from 06:30Z (12:00 IST) on 2026-12-17. At 06:30Z it
+# was 01:30 in New York - dead for the highest-paying market on the channel,
+# which is 14.8% of views. At 01:00Z it is 20:00 US East and 17:00 US West,
+# and still 06:30 IST. The evening slot is UNCHANGED on purpose: it is the
+# control for whether posting hour moves audience geography at all, which
+# this project has never been able to measure.
 # GitHub's cron is best-effort: runs are delayed under load and occasionally
 # skipped, so each slot has an hour-later backup run. publish_reel.py will
 # not double-post - it refuses anything within MIN_GAP_H of the last post -
@@ -8,8 +15,8 @@ name: Publish Instagram reel
 # run costs timing and never a reel.
 on:
   schedule:
-    - cron: "30 6 * * *"
-    - cron: "30 7 * * *"
+    - cron: "0 1 * * *"
+    - cron: "0 2 * * *"
     - cron: "0 15 * * *"
     - cron: "0 16 * * *"
   workflow_dispatch:

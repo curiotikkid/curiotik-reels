@@ -2,9 +2,10 @@ name: Publish Instagram reel
 
 # 12:00 and 20:30 IST = 06:30 and 15:00 UTC.
 # GitHub's cron is best-effort: runs are delayed under load and occasionally
-# skipped, so publish_reel.py accepts a slot up to 11 hours late rather than
-# demanding the minute. The extra runs below are cheap insurance - if the
-# 06:30 run is dropped, 07:30 picks the same reel up.
+# skipped, so each slot has an hour-later backup run. publish_reel.py will
+# not double-post - it refuses anything within MIN_GAP_H of the last post -
+# and a slot missed entirely is picked up later, however late, so a dropped
+# run costs timing and never a reel.
 on:
   schedule:
     - cron: "30 6 * * *"
@@ -14,7 +15,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write          # to commit posted.json back
+  contents: write          # to commit posted.json and last_run.txt back
 
 concurrency:
   group: publish-reel      # never two publishes at once
@@ -36,14 +37,27 @@ jobs:
           IG_USER_ID: ${{ secrets.IG_USER_ID }}
         run: python publish_reel.py
 
+      # Written on EVERY run, published or not. Two reasons, both learned the
+      # hard way elsewhere in this project:
+      #   1. It exercises the push path every time. If the commit-back ever
+      #      breaks, posted.json stops updating and the SAME reel republishes
+      #      on every run - so this must not be a path that is only taken on
+      #      the days something is published.
+      #   2. It is the heartbeat. GitHub silently stops scheduled workflows on
+      #      inactive repos, and a cron that quietly never fires looks exactly
+      #      like a cron with nothing to do. A stale timestamp here is the tell.
+      - name: Heartbeat
+        run: date -u +"%Y-%m-%dT%H:%M:%SZ  run ${{ github.run_number }}" > last_run.txt
+
       - name: Record it
         run: |
-          if [ -n "$(git status --porcelain posted.json)" ]; then
-            git config user.name  "curiotik-scheduler"
-            git config user.email "actions@github.com"
-            git add posted.json
-            git commit -m "posted: $(date -u +%Y-%m-%dT%H:%MZ)"
-            git push
+          git config user.name  "curiotik-scheduler"
+          git config user.email "actions@github.com"
+          git add posted.json last_run.txt
+          if git diff --cached --quiet; then
+            echo "nothing changed"
           else
-            echo "nothing posted this run"
+            git commit -m "run ${{ github.run_number }}: $(head -c 40 last_run.txt)"
+            git push
+            echo "pushed"
           fi

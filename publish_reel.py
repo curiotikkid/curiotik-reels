@@ -33,7 +33,18 @@ API = "https://graph.facebook.com/v23.0"
 ROOT = pathlib.Path(__file__).parent
 SCHEDULE = ROOT / "schedule.json"
 POSTED = ROOT / "posted.json"
-LATE_TOLERANCE_H = 11          # just under the 12h gap between slots
+# How long after its slot a reel may still go out. Deliberately UNBOUNDED.
+#
+# The first version capped this at 11 hours, which quietly meant a reel
+# missed by more than that was skipped FOREVER - the schedule would carry on
+# past it and that short would simply never post, with nothing reporting a
+# loss. GitHub's cron is best-effort (runs are delayed under load and
+# occasionally dropped entirely), so that is not a hypothetical.
+#
+# What limits the rate instead is MIN_GAP_H: one reel per run, and never two
+# inside four hours. A backlog therefore DRAINS at the normal two a day,
+# in order, rather than being discarded or dumped all at once.
+MIN_GAP_H = 4
 POLL_MAX_S = 300
 
 
@@ -63,14 +74,24 @@ def main():
     posted = json.loads(POSTED.read_text(encoding="utf-8")) if POSTED.exists() else []
     done = {p["name"] for p in posted}
 
+    # Never two inside MIN_GAP_H. The cron fires twice per slot (the second
+    # is insurance against a dropped run), so without this the backup run
+    # would post a second reel an hour after a successful one.
+    if posted:
+        last = max(datetime.strptime(p["posted_at"], "%Y-%m-%dT%H:%M:%SZ")
+                           .replace(tzinfo=timezone.utc) for p in posted)
+        gap_h = (now - last).total_seconds() / 3600
+        if gap_h < MIN_GAP_H:
+            print(f"last post was {gap_h:.1f}h ago (minimum gap {MIN_GAP_H}h) - standing down")
+            return 0
+
     due = []
     for it in schedule:
         if it["name"] in done or not it.get("publish_at"):
             continue
         when = datetime.strptime(it["publish_at"], "%Y-%m-%dT%H:%M:%SZ") \
                        .replace(tzinfo=timezone.utc)
-        age_h = (now - when).total_seconds() / 3600
-        if 0 <= age_h <= LATE_TOLERANCE_H:
+        if when <= now:                      # any past slot, however late
             due.append((when, it))
 
     if not due:
@@ -78,8 +99,11 @@ def main():
         return 0
     due.sort()
     when, it = due[0]                      # oldest due first; one per run
-    print(f"due: {it['name']}  (slot {it['publish_at']}, "
-          f"{(now - when).total_seconds()/60:.0f} min ago)")
+    late = (now - when).total_seconds() / 60
+    print(f"due: {it['name']}  (slot {it['publish_at']}, {late:.0f} min ago"
+          f"{'  - CATCHING UP' if late > 90 else ''})")
+    if len(due) > 1:
+        print(f"     {len(due)-1} more behind it; they drain one per slot")
 
     params = {"media_type": "REELS", "video_url": it["video_url"],
               "caption": it.get("caption") or "", "share_to_feed": "true"}

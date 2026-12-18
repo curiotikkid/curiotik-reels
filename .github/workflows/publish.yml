@@ -4,26 +4,41 @@ name: Publish Instagram reel
 # minute. Facebook holds its own schedule on Meta's servers; Instagram has no
 # scheduling parameter at all, so these cron runs ARE the Instagram schedule.
 #
-# THE MINUTES ARE NOT ROUND, AND THAT IS THE POINT. GitHub's scheduler is at
-# its most contended on the hour, because that is what everybody picks. Every
-# run on the old :00/:30 grid was late - 30 minutes, then 42 - and on
-# 2026-12-18 the 15:00Z run had still not fired 25 minutes past and had to be
-# dispatched by hand while the owner watched for the post. Odd minutes are
-# measurably less contended. Do not tidy these back to :00.
+# THE MINUTES ARE NOT ROUND, AND THERE ARE A LOT OF THEM. Both are the
+# point, and they fix two different failures:
 #
-# Each slot has two catch-up runs after it, because GitHub's cron is
-# best-effort and drops runs outright. publish_reel.py cannot double-post -
-# it refuses anything within MIN_GAP_H of the last post, so the catch-ups
-# stand down after a success - and a slot missed entirely stays eligible
-# however late, so a dropped run costs timing and never a reel.
+#   DELAYED runs - GitHub's scheduler is most contended on the hour, because
+#   that is what everybody picks. Every run on the old :00/:30 grid was late:
+#   30 minutes, then 42. Odd minutes are measurably less contended.
+#
+#   DROPPED runs - GitHub's cron is best-effort and skips runs outright. On
+#   2026-12-18 the 15:00Z run never fired at all and the reel went out 25
+#   minutes late, by hand, because the owner noticed. One backup an hour
+#   later is not enough cover for that; an attempt every 15 minutes is.
+#
+# Do not tidy these back to :00, and do not thin them out. publish_reel.py
+# cannot double-post - it refuses anything within MIN_GAP_H of the last post,
+# so all the extra attempts stand down after a success - and `concurrency`
+# below serialises them, so each one sees the previous one's committed
+# ledger. The window runs to 20:48Z so a slot blocked by the gap guard still
+# has attempts left after the guard clears.
+#
+# THE CLIFF, stated rather than pretended away. Simulating the whole day
+# against publish_reel's real logic: the grid places BOTH reels with up to
+# fifteen consecutive runs dropped. Past that, slot 1 lands so late that
+# MIN_GAP_H holds slot 2 beyond the last attempt, and slot 2 goes out on
+# tomorrow's first run instead - a day late, in order, never lost. Buying
+# that back means letting the publisher place two reels close together,
+# which would dump a backlog onto the feed minutes apart. A reel a day late
+# is better than two reels fifteen minutes apart, so the cliff stays.
 on:
   schedule:
-    - cron: "7 15 * * *"      # slot 1  (15:00Z = 20:30 IST)
-    - cron: "37 15 * * *"     #   catch-up
-    - cron: "7 16 * * *"      #   catch-up
-    - cron: "37 17 * * *"     # slot 2  (17:30Z = 23:00 IST)
-    - cron: "7 18 * * *"      #   catch-up
-    - cron: "37 18 * * *"     #   catch-up
+    - cron: "3,18,33,48 15 * * *"     # slot 1 is 15:00Z = 20:30 IST
+    - cron: "3,18,33,48 16 * * *"
+    - cron: "3,18,33,48 17 * * *"     # slot 2 is 17:30Z = 23:00 IST
+    - cron: "3,18,33,48 18 * * *"
+    - cron: "3,18,33,48 19 * * *"
+    - cron: "3,18,33,48 20 * * *"     # recovery tail, see the cliff below
   workflow_dispatch:
 
 permissions:
@@ -59,9 +74,11 @@ jobs:
       #      inactive repos, and a cron that quietly never fires looks exactly
       #      like a cron with nothing to do. A stale timestamp here is the tell.
       - name: Heartbeat
+        if: always()
         run: date -u +"%Y-%m-%dT%H:%M:%SZ  run ${{ github.run_number }}" > last_run.txt
 
       - name: Record it
+        if: always()
         run: |
           git config user.name  "curiotik-scheduler"
           git config user.email "actions@github.com"
@@ -73,3 +90,19 @@ jobs:
             git push
             echo "pushed"
           fi
+
+      # THE ALARM. Everything above is silent in the one case that matters:
+      # a run that fires, posts nothing and reports success looks exactly
+      # like a run that had nothing to do. On 2026-12-18 the only detector
+      # that worked was the channel owner opening the app.
+      #
+      # So this fails the job when a slot is still unpublished two hours
+      # after its time, which GitHub turns into an email to the repo owner.
+      # Two hours is deliberately above every NORMAL delay: the worst case
+      # the gap guard can produce is a slot held about 50 minutes, and a
+      # slot unposted at +2h means eight consecutive attempts did not place
+      # it. It runs last, and the ledger is committed with if: always()
+      # above, so an alarm never costs a heartbeat.
+      - name: Alarm if a slot is overdue
+        if: always()
+        run: python overdue_check.py

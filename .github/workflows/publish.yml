@@ -1,6 +1,6 @@
 name: Publish Instagram reel
 
-# 6:30 AM and 8:30 PM IST = 01:00 and 15:00 UTC.
+# 20:30 and 23:00 IST = 15:00Z and 17:30Z.
 #
 # The morning slot moved from 06:30Z (12:00 IST) on 2026-12-17. At 06:30Z it
 # was 01:30 in New York - dead for the highest-paying market on the channel,
@@ -15,10 +15,10 @@ name: Publish Instagram reel
 # run costs timing and never a reel.
 on:
   schedule:
-    - cron: "0 1 * * *"
-    - cron: "0 2 * * *"
     - cron: "0 15 * * *"
     - cron: "0 16 * * *"
+    - cron: "30 17 * * *"
+    - cron: "30 18 * * *"
   workflow_dispatch:
 
 permissions:

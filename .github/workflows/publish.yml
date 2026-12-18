@@ -1,24 +1,29 @@
 name: Publish Instagram reel
 
-# 20:30 and 23:00 IST = 15:00Z and 17:30Z.
+# 20:30 and 23:00 IST = slots 15:00Z and 17:30Z, matching Facebook to the
+# minute. Facebook holds its own schedule on Meta's servers; Instagram has no
+# scheduling parameter at all, so these cron runs ARE the Instagram schedule.
 #
-# The morning slot moved from 06:30Z (12:00 IST) on 2026-12-17. At 06:30Z it
-# was 01:30 in New York - dead for the highest-paying market on the channel,
-# which is 14.8% of views. At 01:00Z it is 20:00 US East and 17:00 US West,
-# and still 06:30 IST. The evening slot is UNCHANGED on purpose: it is the
-# control for whether posting hour moves audience geography at all, which
-# this project has never been able to measure.
-# GitHub's cron is best-effort: runs are delayed under load and occasionally
-# skipped, so each slot has an hour-later backup run. publish_reel.py will
-# not double-post - it refuses anything within MIN_GAP_H of the last post -
-# and a slot missed entirely is picked up later, however late, so a dropped
-# run costs timing and never a reel.
+# THE MINUTES ARE NOT ROUND, AND THAT IS THE POINT. GitHub's scheduler is at
+# its most contended on the hour, because that is what everybody picks. Every
+# run on the old :00/:30 grid was late - 30 minutes, then 42 - and on
+# 2026-12-18 the 15:00Z run had still not fired 25 minutes past and had to be
+# dispatched by hand while the owner watched for the post. Odd minutes are
+# measurably less contended. Do not tidy these back to :00.
+#
+# Each slot has two catch-up runs after it, because GitHub's cron is
+# best-effort and drops runs outright. publish_reel.py cannot double-post -
+# it refuses anything within MIN_GAP_H of the last post, so the catch-ups
+# stand down after a success - and a slot missed entirely stays eligible
+# however late, so a dropped run costs timing and never a reel.
 on:
   schedule:
-    - cron: "0 15 * * *"
-    - cron: "0 16 * * *"
-    - cron: "30 17 * * *"
-    - cron: "30 18 * * *"
+    - cron: "7 15 * * *"      # slot 1  (15:00Z = 20:30 IST)
+    - cron: "37 15 * * *"     #   catch-up
+    - cron: "7 16 * * *"      #   catch-up
+    - cron: "37 17 * * *"     # slot 2  (17:30Z = 23:00 IST)
+    - cron: "7 18 * * *"      #   catch-up
+    - cron: "37 18 * * *"     #   catch-up
   workflow_dispatch:
 
 permissions:

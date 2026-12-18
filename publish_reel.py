@@ -44,7 +44,16 @@ POSTED = ROOT / "posted.json"
 # What limits the rate instead is MIN_GAP_H: one reel per run, and never two
 # inside four hours. A backlog therefore DRAINS at the normal two a day,
 # in order, rather than being discarded or dumped all at once.
-MIN_GAP_H = 4
+# 1.5 hours, chosen against the actual cron grid rather than picked round.
+# Slots are 15:00Z and 17:30Z; each has a backup run exactly 1h later. So the
+# guard must be ABOVE 1.0 (or a backup double-posts after a successful run)
+# and BELOW 2.5 (or the second slot of the day can never fire). 1.5 sits in
+# the middle and still works when the first run is up to 45 min late, which
+# both runs on 2026-12-17/18 were (32 and 44 minutes).
+#
+# It was 4 when the slots were 14 hours apart. A guard sized for one grid is
+# wrong for the next one - this is the MAX_SHOT_S lesson in another place.
+MIN_GAP_H = 1.5
 POLL_MAX_S = 300
 
 
